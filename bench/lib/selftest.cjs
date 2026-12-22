@@ -8,7 +8,8 @@
 // 80 ms, a missing tail is seen, a blurrier encode scores lower and is
 // flagged as a regression, the scene's hard stretch takes more bits than its
 // easy one and each is scored on its own, a clip that was never saved fails
-// the pass. With `--pipeline`, Reverie's own replay ring and MP4 writers then
+// the pass. It also checks that a run hands the owner's Reverie back
+// (selftest-handback.cjs). With `--pipeline`, Reverie's own replay ring and MP4 writers then
 // handle the clean stream (tests/bench_pipeline.rs) and their output is
 // held to the same checks.
 //
@@ -27,6 +28,7 @@ const measure = require('./measure.cjs');
 const nvidia = require('./nvidia.cjs');
 const source = require('./source.cjs');
 const { run, write, threads } = require('./tools.cjs');
+const handback = require('./selftest-handback.cjs');
 const runner = require('./run.cjs');
 
 const FPS = 120;
@@ -216,6 +218,9 @@ async function selftest({ workDir, cacheDir, withPipeline, keep }) {
         }
         log(`source player built (${path.basename(exe)}), display ${info.display.width}x${info.display.height} at ${info.display.hz} Hz, markers agree`);
     }
+
+    // 2b. A run leaves the owner's Reverie running, or says that it isn't.
+    await handback.check(workDir, log);
 
     // 3. Clips with known contents. Frame k of a faithful 120 fps recording
     // of the 240 Hz source shows present first + 2k. The clips straddle the

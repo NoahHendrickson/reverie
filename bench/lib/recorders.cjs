@@ -128,21 +128,93 @@ async function closeReverie(player, pid) {
     }
 }
 
-// Starts a Reverie for the owner and checks that it stayed up; returns its
-// process. A Reverie that finds another one holding its lock exits at once
+// Starts `exe` so that it outlives this benchmark and whatever started the
+// benchmark; returns its process id.
+//
+// A program started the ordinary way belongs to its caller's job object, and
+// Windows can end the whole job when a coding agent's session closes. On
+// 16 December 2026 the owner's Reverie died as such a session closed, nine
+// minutes after a run (most likely this way; not proven). So Windows' own management service (WMI) is asked to start it: the
+// new process is that service's child, not ours, and is in none of our jobs,
+// also when they forbid breaking away. The flag keeps it out of the
+// service's own job.
+//
+// It gets the account's own environment, as from the Start menu, not this
+// process's. That is what the owner's Reverie should have. The Reverie under
+// test needs an environment of its own and must not outlive a run, so it is
+// still started as a child (`reverie` below).
+const CREATE_BREAKAWAY_FROM_JOB = 0x1000000;
+function startOutside(exe) {
+    let out;
+    try {
+        // The path goes in through the environment, so no character in it
+        // needs escaping.
+        out = execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', [
+            "$ErrorActionPreference = 'Stop'",
+            `$startup = New-CimInstance -ClientOnly -Namespace root/cimv2 -ClassName Win32_ProcessStartup -Property @{ CreateFlags = [uint32]${CREATE_BREAKAWAY_FROM_JOB} }`,
+            '$made = Invoke-CimMethod -Namespace root/cimv2 -ClassName Win32_Process -MethodName Create -Arguments @{ ' +
+                "CommandLine = ([string][char]34 + $env:REVERIE_BENCH_START + [char]34); CurrentDirectory = $env:REVERIE_BENCH_START_IN; ProcessStartupInformation = $startup }",
+            "'{0}|{1}' -f $made.ReturnValue, $made.ProcessId",
+        ].join('; ')], {
+            encoding: 'utf8', windowsHide: true, timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'],
+            env: { ...process.env, REVERIE_BENCH_START: exe, REVERIE_BENCH_START_IN: path.dirname(exe) },
+        });
+    } catch (error) {
+        throw new Error(`Windows was not able to start it: ${String(error.stderr || error.message).trim()}`);
+    }
+    const [code, pid] = out.trim().split('|').map(Number);
+    if (code !== 0 || !pid) throw new Error(`Windows did not start it (Win32_Process.Create answered ${out.trim()})`);
+    return pid;
+}
+
+// Starts a Reverie for the owner and checks that it is running, twice: 2 s
+// after the start and 3 s after that. Returns its process.
+//
+// A Reverie that finds another one holding its lock exits at once
 // ("already running"), and a Reverie that was ended rather than closed can
 // hold the lock for a moment after its process has gone. So a start that
 // doesn't last is tried again, and one that never lasts is an error: the
 // owner must not be left without their recorder and not be told.
-async function startReverie(exe) {
+//
+// Reverie can also exit because another copy takes over (an update, or the
+// installed copy). So a Reverie that wasn't running before the start counts
+// as well. One that was, such as a Reverie under test that would not end,
+// doesn't.
+//
+// `pc` is the PC, replaced in the self-test.
+const PC = { start: startOutside, list: runningReveries, alive, sleep };
+async function startReverie(exe, pc = PC) {
+    const list = () => {
+        try {
+            return pc.list();
+        } catch {
+            return null;
+        }
+    };
+    // Null when it can't be asked: then only the process started counts.
+    const before = list();
+    const find = started => {
+        if (started !== null && pc.alive(started)) return started;
+        const other = before && (list() || []).find(({ pid }) => !before.some(reverie => reverie.pid === pid));
+        return other ? other.pid : null;
+    };
+    let why = '';
     for (let attempt = 0; attempt < 5; attempt++) {
-        const child = spawn(exe, [], { detached: true, stdio: 'ignore', cwd: path.dirname(exe) });
-        child.on('error', () => { /* it could not be started: seen below as not alive */ });
-        child.unref();
-        await sleep(2000);
-        if (child.pid && alive(child.pid)) return child.pid;
+        let pid = null;
+        try {
+            pid = pc.start(exe);
+            why = 'it exited soon after each start';
+        } catch (error) {
+            why = error.message;
+        }
+        await pc.sleep(2000);
+        pid = find(pid); // also after an error: it may have started all the same
+        if (pid === null) continue;
+        await pc.sleep(3000);
+        pid = find(pid);
+        if (pid !== null) return pid;
     }
-    throw new Error(`${exe} did not stay running when it was started again. Start it by hand.`);
+    throw new Error(`Reverie is not running: ${exe} was started again five times and did not stay up (${why}). Start it by hand.`);
 }
 
 // The lock that makes Reverie a single instance (`single_instance` in

@@ -61,7 +61,8 @@ Options for run:
 
 Exit code: 0 nothing got worse, 1 a regression or a hard limit, 2 the run can't be
 trusted or was not compared (no baseline, or one that doesn't match), 3 the
-benchmark declined to start.
+benchmark declined to start, 4 Reverie (or Instant Replay) could not be put back
+or is no longer running: start it by hand. 4 outranks the others.
 `;
 
 // Switches. Every other option takes a value.
@@ -180,9 +181,18 @@ async function commandRun(options) {
     const ctx = begin(live);
     const dir = resultsDir(live.label);
     log(`measuring ${ctx.target.path || 'no recorder'}; results in ${dir}`);
-    await run.session(ctx, live, log, () => run.capture(ctx, dir, live, log));
-    const result = await analyze.score(dir, ctx.sceneData, live, log);
-    return report(result, dir, options);
+    let code;
+    try {
+        await run.session(ctx, live, log, () => run.capture(ctx, dir, live, log));
+        const result = await analyze.score(dir, ctx.sceneData, live, log);
+        code = report(result, dir, options);
+    } catch (error) {
+        code = failed(error);
+    }
+    // Last, so that it isn't lost above a page of results.
+    const problems = run.notPutBack(ctx);
+    for (const problem of problems) console.error(`\nNOT PUT BACK: ${problem}`);
+    return problems.length ? run.NOT_PUT_BACK : code;
 }
 
 function writeBaseline(results, dir, options) {
@@ -262,8 +272,11 @@ async function main() {
     }
 }
 
-main().then(code => { process.exitCode = code; }, error => {
+// Says why a command failed and returns its exit code.
+function failed(error) {
     const refused = error instanceof Refusal;
     console.error(!refused ? error.stack || error.message : /^Stopped/.test(error.message) ? error.message : `Not started: ${error.message}`);
-    process.exitCode = refused ? 3 : 2;
-});
+    return refused ? 3 : 2;
+}
+
+main().catch(failed).then(code => { process.exitCode = code; });
