@@ -23,20 +23,25 @@ function compiler() {
     return csc;
 }
 
+// Compiles C# files into the program `exe`.
+function compile(sources, exe) {
+    try {
+        execFileSync(compiler(), ['-nologo', '-optimize+', '-platform:x64', '-target:exe', `-out:${exe}`, ...sources],
+            { windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (error) {
+        throw new Error(`Compiling ${path.basename(exe)} failed:\n${error.stdout || ''}${error.stderr || ''}${error.stdout === undefined ? error.message : ''}`);
+    }
+}
+
 // Returns the player's path, compiling it when the source changed.
 function build(cacheDir) {
     const dir = path.join(cacheDir, `source-${sha256().slice(0, 12)}`);
     const exe = path.join(dir, 'BenchSource.exe');
     if (!fs.existsSync(exe)) {
         fs.mkdirSync(dir, { recursive: true });
-        try {
-            execFileSync(compiler(), ['-nologo', '-optimize+', '-platform:x64', '-target:exe', `-out:${exe}`, ...files()],
-                { windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-        } catch (error) {
-            throw new Error(`Compiling the source player failed:\n${error.stdout || ''}${error.stderr || ''}`);
-        }
+        compile(files(), exe);
     }
     return exe;
 }
 
-module.exports = { build, sha256 };
+module.exports = { build, compile, sha256 };

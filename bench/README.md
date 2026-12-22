@@ -22,7 +22,9 @@ node bench/bench.cjs run --reverie target\release\reverie.exe --label my-change
 The exit code is 0 when nothing got worse, 1 for a regression or a broken
 hard limit, 2 when the run can't be trusted or was not compared (there is
 no baseline yet, or it doesn't match), 3 when the benchmark declined to
-start.
+start, 4 when Reverie (or Instant Replay) could not be put back or is no
+longer running. 4 outranks the others, and the last line printed says what
+to start by hand.
 
 No command holds the screen for longer than one pass, about 90 seconds.
 
@@ -45,7 +47,10 @@ No command holds the screen for longer than one pass, about 90 seconds.
   click is how sound-to-picture delay is measured. Press Q or Esc to stop
   it; the benchmark then stops and puts everything back.
 - It **closes the Reverie that is running** and starts it again afterwards,
-  checks that it stayed running, and says so loudly if it did not.
+  outside the session the benchmark was started from, so it keeps running
+  when that session closes ("Handing Reverie back" below). It checks that
+  Reverie is running after 2 and 5 seconds and once more when the scoring
+  is done. If it isn't, the run ends with `NOT PUT BACK` and exit code 4.
   That Reverie's unsaved replay buffer is lost; clips already saved are not
   touched. It refuses to start while Reverie is recording.
 - It **refuses to start while glean is running** (Reverie's name before
@@ -66,6 +71,50 @@ No command holds the screen for longer than one pass, about 90 seconds.
   run (an ffmpeg job, another recorder, Reverie's own hardware tests), and
   names the program. Two encoders share one chip, so the numbers would not
   be the recorder's own.
+
+### Handing Reverie back
+
+On 16 December 2026 a run started the owner's Reverie again, and it died
+nine minutes later when the coding agent's session that had started the run
+was closed. Most likely Windows ended it along with everything else that
+session had started (its job object); this was not proven.
+
+So the benchmark asks Windows' management service (WMI,
+`Win32_Process.Create`) to start it. Reverie is then that service's child,
+in no job of the caller's, even one that forbids breaking away. It starts
+in its own folder with your account's own environment, as from the Start
+menu. The other ways were worse:
+
+- a start that breaks away from the job is refused when the job forbids it;
+- `explorer.exe <path>` doesn't return a process id or an error;
+- a scheduled task runs below normal priority and is stopped after 72 hours
+  unless told otherwise, and has to be cleaned up.
+
+The Reverie under test is still started the ordinary way: it needs an
+environment of its own, and it should end with the session.
+
+**What this can't cover:** a benchmark that is ended outright in the middle
+of a run, for example because its session is closed then, can't start
+anything. Reverie stays off until you start it. Ctrl+C, Ctrl+Break and
+closing the console window do hand the PC back first. So leave the session
+open until the line `started ... again` appears.
+
+To check it on the PC, with Reverie running and the PC otherwise free:
+
+1. In a coding agent's session on the PC, have the agent run
+   `node bench/bench.cjs run --replay-only --force --label handback`.
+   It takes about 45 seconds of screen time, then the scoring.
+2. Wait for it to finish. The log must say `started <path> again (process
+   <number>); it is running`, there must be no `NOT PUT BACK`, and the exit
+   code must not be 4.
+3. Check that the Reverie icon is in the notification area, that the overlay
+   opens, and that your own settings and clips are there.
+4. Close the agent's session completely (quit the app or close the terminal,
+   not only the tab).
+5. Wait a minute, then run this in a new PowerShell window. It must list the
+   process number from step 2:
+   `Get-CimInstance Win32_Process -Filter "Name='reverie.exe'" | Select-Object ProcessId, SessionId, ExecutablePath`
+6. Save a clip with the hotkey and check that it plays.
 
 ### It is light on the GPU, on purpose
 
@@ -354,7 +403,13 @@ clean clip measures clean, one repeated and one skipped frame are counted
 as one and one, 80 ms of sound delay is measured as 80 ms, a blurrier
 encode scores lower in every quality metric and is flagged as a
 regression, and a clip that was never saved fails the pass. It also checks
-a BT.601 clip labeled BT.709 and a box covering the text for 36 frames. With
+a BT.601 clip labeled BT.709 and a box covering the text for 36 frames.
+
+It checks the hand-back too (`lib/selftest-handback.cjs`): a Reverie that
+doesn't stay up, or that stops during the scoring, is reported. On Windows,
+so in CI, it also starts a stand-in for Reverie from inside a job object that
+forbids breaking away, closes the job, and requires the stand-in to be still
+running while an ordinary child has been ended. With
 `--pipeline` the clean stream then goes through Reverie's own
 replay ring and both MP4 writers (`tests/bench_pipeline.rs`), and the files
 they write are held to the same checks: every frame present and in order,

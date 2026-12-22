@@ -22,7 +22,7 @@ const clip = require('./clip.cjs');
 const measure = require('./measure.cjs');
 const recorders = require('./recorders.cjs');
 const { Refusal } = require('./refusal.cjs');
-const { toolVersion, round, sleep } = require('./tools.cjs');
+const { toolVersion, round, sleep, waitFor, alive } = require('./tools.cjs');
 
 const BENCH = path.resolve(__dirname, '..');
 
@@ -226,11 +226,19 @@ async function takeOver(ctx, options, log, undo) {
     for (const reverie of reveries) {
         if (!reverie.path) throw new Refusal(`A Reverie is running that this account can't start again afterwards (process ${reverie.pid}; running as administrator?). Close it and run again.`);
         log(`closing the running Reverie (process ${reverie.pid}); its unsaved replay buffer is discarded`);
-        await recorders.closeReverie(ctx.player, reverie.pid);
+        // Promised before it is closed: one that is slow to exit can still go
+        // after `closeReverie` has given up on it.
         undo.push(async () => {
-            const pid = await recorders.startReverie(reverie.path);
-            log(`started ${reverie.path} again (process ${pid})`);
+            await waitFor(() => !alive(reverie.pid), 10, 'Reverie to exit').catch(() => { });
+            if (alive(reverie.pid)) {
+                log(`Reverie (process ${reverie.pid}) never closed, so it was not started again`);
+            } else {
+                const pid = await recorders.startReverie(reverie.path);
+                log(`started ${reverie.path} again (process ${pid}); it is running`);
+            }
+            ctx.handedBack = reverie.path;
         });
+        await recorders.closeReverie(ctx.player, reverie.pid);
     }
     const idle = async () => {
         for (let i = 0; i < 20; i++) {
@@ -304,15 +312,37 @@ async function settleOverlay(log, file = OVERLAY_FILE, settleS = OVERLAY_SETTLE_
     return waited;
 }
 
-async function restore(undo, log) {
+// Puts back what the run changed. What can't be put back is kept in
+// `ctx.unrestored`, so that the run ends by saying so (`notPutBack`).
+async function restore(ctx, undo, log) {
     for (const step of undo.reverse()) {
         try {
             await step();
         } catch (error) {
             log(`COULD NOT RESTORE: ${error.message}`);
+            ctx.unrestored.push(error.message);
         }
     }
 }
+
+// What a run leaves switched off, a sentence each; empty when all is well.
+// Asked at the very end, after the scoring, which takes minutes: a Reverie
+// that was running when the PC was handed back must still be running.
+function notPutBack(ctx) {
+    const problems = [...ctx.unrestored];
+    if (ctx.handedBack) {
+        try {
+            if (!recorders.runningReveries().length) problems.push(`Reverie is not running: ${ctx.handedBack} was running after the run and has stopped since. Start it by hand.`);
+        } catch (error) {
+            problems.push(`Could not check that Reverie is running: ${error.message}`);
+        }
+    }
+    return problems;
+}
+
+// The exit code of a run that left something switched off. It outranks the
+// verdict: whoever started the run has to act on it.
+const NOT_PUT_BACK = 4;
 
 // The recorder a run has started, so that an interrupted pass can stop it
 // before the owner's Reverie is started again.
@@ -322,14 +352,18 @@ let running = null;
 // PC back afterwards whatever happens.
 //
 // Ctrl+C, pressed once or more, stops the recorder under test and hands
-// the PC back before the benchmark exits. Pressed while the PC is being
+// the PC back before the benchmark exits. So do Ctrl+Break and closing the
+// console window, after which Windows allows a few seconds. A benchmark that
+// is ended outright can't hand anything back. Pressed while the PC is being
 // taken over, it waits for the step under way, so that a Reverie being
 // closed is not left closed. The PC is handed back once, by whichever
 // path gets there first: two would start the owner's Reverie twice.
 async function session(ctx, options, log, body) {
     const undo = [];
+    ctx.unrestored = []; // what could not be put back, a sentence each
+    ctx.handedBack = null; // the owner's Reverie, once it runs again
     let handingBack = null;
-    const handBack = () => (handingBack = handingBack || restore(undo, log));
+    const handBack = () => (handingBack = handingBack || restore(ctx, undo, log));
     let takingOver = true;
     let interrupted = false;
     const interrupt = () => {
@@ -338,9 +372,14 @@ async function session(ctx, options, log, body) {
         log('interrupted: handing the PC back before exiting');
         if (takingOver) return;
         const stopped = running ? running.recorder.stop(running.runDir).catch(() => { }) : Promise.resolve();
-        stopped.then(handBack).finally(() => process.exit(130));
+        stopped.then(handBack).finally(() => {
+            const problems = notPutBack(ctx);
+            for (const problem of problems) log(`NOT PUT BACK: ${problem}`);
+            process.exit(problems.length ? NOT_PUT_BACK : 130);
+        });
     };
-    process.on('SIGINT', interrupt);
+    const signals = ['SIGINT', 'SIGBREAK', 'SIGHUP'];
+    for (const signal of signals) process.on(signal, interrupt);
     try {
         await takeOver(ctx, options, log, undo);
         takingOver = false;
@@ -350,7 +389,7 @@ async function session(ctx, options, log, body) {
     } finally {
         takingOver = false;
         await handBack();
-        process.removeListener('SIGINT', interrupt);
+        for (const signal of signals) process.removeListener(signal, interrupt);
     }
 }
 
@@ -495,4 +534,4 @@ async function capture(ctx, passDir, options, log) {
     }, null, 2) + '\n');
 }
 
-module.exports = { prepare, assertFree, settleOverlay, session, capture, timeline, SCENARIOS, SUITES, LOADS, BENCH };
+module.exports = { prepare, assertFree, settleOverlay, session, notPutBack, NOT_PUT_BACK, capture, timeline, SCENARIOS, SUITES, LOADS, BENCH };
