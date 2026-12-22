@@ -228,9 +228,10 @@ async function takeOver(ctx, options, log, undo) {
         log(`closing the running Reverie (process ${reverie.pid}); its unsaved replay buffer is discarded`);
         // Promised before it is closed: one that is slow to exit can still go
         // after `closeReverie` has given up on it.
+        let closed = false;
         undo.push(async () => {
-            await waitFor(() => !alive(reverie.pid), 10, 'Reverie to exit').catch(() => { });
-            if (alive(reverie.pid)) {
+            if (!closed) await waitFor(() => !alive(reverie.pid), 10, 'Reverie to exit').catch(() => { });
+            if (!closed && alive(reverie.pid)) {
                 log(`Reverie (process ${reverie.pid}) never closed, so it was not started again`);
             } else {
                 const pid = await recorders.startReverie(reverie.path);
@@ -239,6 +240,7 @@ async function takeOver(ctx, options, log, undo) {
             ctx.handedBack = reverie.path;
         });
         await recorders.closeReverie(ctx.player, reverie.pid);
+        closed = true;
     }
     const idle = async () => {
         for (let i = 0; i < 20; i++) {
@@ -352,9 +354,10 @@ let running = null;
 // PC back afterwards whatever happens.
 //
 // Ctrl+C, pressed once or more, stops the recorder under test and hands
-// the PC back before the benchmark exits. So do Ctrl+Break and closing the
-// console window, after which Windows allows a few seconds. A benchmark that
-// is ended outright can't hand anything back. Pressed while the PC is being
+// the PC back before the benchmark exits. So does Ctrl+Break. Closing the
+// console window does too if it is done in time: Windows ends the benchmark
+// about ten seconds later. One that is ended outright can't hand anything
+// back. Pressed while the PC is being
 // taken over, it waits for the step under way, so that a Reverie being
 // closed is not left closed. The PC is handed back once, by whichever
 // path gets there first: two would start the owner's Reverie twice.

@@ -59,6 +59,8 @@ async function checkStarts() {
     await assert.rejects(recorders.startReverie('reverie.exe', pretendPc([1000], () => [7])), /not running/, 'a Reverie from before the start');
     const mute = pretendPc([Infinity], () => { throw new Error('no answer'); });
     assert.equal(await recorders.startReverie('reverie.exe', mute), 101, 'a PC that cannot list its Reveries');
+    const mutedFirst = pretendPc([1000], (now, made) => { if (!made) throw new Error('no answer'); return [7]; });
+    await assert.rejects(recorders.startReverie('reverie.exe', mutedFirst), /not running/, 'a Reverie that may have been there before the start');
 }
 
 // A whole session with the PC's answers replaced: `pc` overrides them.
@@ -138,6 +140,9 @@ async function checkOutlives(workDir, log) {
     const session = spawnSync(job, [process.execPath, caller], { encoding: 'utf8', windowsHide: true, timeout: 180000 });
     assert.ok(fs.existsSync(answer), `the session did not finish: ${session.error || session.stderr}`);
     const said = JSON.parse(fs.readFileSync(answer, 'utf8'));
+    // How a stand-in was started, as it wrote it down; null if it never ran.
+    const how = exe => (fs.existsSync(`${exe}.txt`) ? Object.fromEntries(fs.readFileSync(`${exe}.txt`, 'utf8').trim().split(/\r?\n/)
+        .map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)])) : null);
     try {
         assert.equal(said.error, undefined);
         assert.ok(said.childAlive, 'the ordinary child ran until the session closed');
@@ -146,8 +151,8 @@ async function checkOutlives(workDir, log) {
         await waitFor(() => !alive(said.child), 10, 'the ordinary child to be ended with the session');
         await sleep(2000);
         assert.ok(alive(said.pid), 'the Reverie handed back must outlive the session');
-        const how = exe => Object.fromEntries(fs.readFileSync(`${exe}.txt`, 'utf8').trim().split(/\r?\n/).map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
         const it = how(handedBack);
+        assert.equal(Number(it.pid), said.pid, 'the process reported is the one that was started');
         assert.equal(how(child).inJob, 'True');
         assert.equal(it.inJob, 'False', 'it is in no job at all, the management service\'s included');
         assert.equal(it.session, how(child).session, 'it is on the same desktop');
@@ -158,7 +163,8 @@ async function checkOutlives(workDir, log) {
         assert.equal(it.marker, '', 'nothing of the benchmark is in its environment');
         log(`a Reverie handed back outlives the session it was started from (in Windows session ${it.session})`);
     } finally {
-        for (const pid of [said.pid, said.child]) {
+        // Only the stand-ins: a start that failed may report a real Reverie.
+        for (const pid of [handedBack, child].map(exe => Number((how(exe) || {}).pid))) {
             if (!pid || !alive(pid)) continue;
             process.kill(pid);
             await waitFor(() => !alive(pid), 10, `process ${pid} to end`);

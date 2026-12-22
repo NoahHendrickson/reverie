@@ -188,13 +188,14 @@ async function startReverie(exe, pc = PC) {
         try {
             return pc.list();
         } catch {
-            return []; // can't be asked: only the process started counts
+            return null;
         }
     };
-    const before = new Set(list().map(reverie => reverie.pid));
+    // Null when it can't be asked: then only the process started counts.
+    const before = list();
     const find = started => {
         if (started !== null && pc.alive(started)) return started;
-        const other = list().find(reverie => !before.has(reverie.pid));
+        const other = before && (list() || []).find(({ pid }) => !before.some(reverie => reverie.pid === pid));
         return other ? other.pid : null;
     };
     let why = '';

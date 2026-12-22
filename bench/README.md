@@ -95,8 +95,9 @@ environment of its own, and it should end with the session.
 
 **What this can't cover:** a benchmark that is ended outright in the middle
 of a run, for example because its session is closed then, can't start
-anything. Reverie stays off until you start it. Ctrl+C, Ctrl+Break and
-closing the console window do hand the PC back first. So leave the session
+anything. Reverie stays off until you start it. Ctrl+C and Ctrl+Break do
+hand the PC back first. Closing the console window may not: Windows gives
+the benchmark about ten seconds, which can be too short. So leave the session
 open until the line `started ... again` appears.
 
 To check it on the PC, with Reverie running and the PC otherwise free:

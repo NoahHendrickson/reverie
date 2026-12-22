@@ -91,6 +91,7 @@ static class Job
         {
             string[] lines =
             {
+                "pid=" + me.Id,
                 "inJob=" + inJob,
                 "session=" + me.SessionId,
                 "priority=" + me.PriorityClass,
