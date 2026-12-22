@@ -132,9 +132,9 @@ async function closeReverie(player, pid) {
 // benchmark; returns its process id.
 //
 // A program started the ordinary way belongs to its caller's job object, and
-// Windows ends the whole job when a coding agent's session closes. On
-// 16 December 2026 the owner's Reverie went that way, nine minutes after a
-// run. So Windows' own management service (WMI) is asked to start it: the
+// Windows can end the whole job when a coding agent's session closes. On
+// 16 December 2026 the owner's Reverie died as such a session closed, nine
+// minutes after a run (most likely this way; not proven). So Windows' own management service (WMI) is asked to start it: the
 // new process is that service's child, not ours, and is in none of our jobs,
 // also when they forbid breaking away. The flag keeps it out of the
 // service's own job.
@@ -193,7 +193,7 @@ async function startReverie(exe, pc = PC) {
     };
     const before = new Set(list().map(reverie => reverie.pid));
     const find = started => {
-        if (pc.alive(started)) return started;
+        if (started !== null && pc.alive(started)) return started;
         const other = list().find(reverie => !before.has(reverie.pid));
         return other ? other.pid : null;
     };
@@ -207,7 +207,7 @@ async function startReverie(exe, pc = PC) {
             why = error.message;
         }
         await pc.sleep(2000);
-        if (pid !== null) pid = find(pid);
+        pid = find(pid); // also after an error: it may have started all the same
         if (pid === null) continue;
         await pc.sleep(3000);
         pid = find(pid);

@@ -46,6 +46,9 @@ async function checkStarts() {
     assert.equal(await recorders.startReverie('reverie.exe', pretendPc([500, Infinity])), 102, 'one that found the lock held is started again');
     assert.equal(await recorders.startReverie('reverie.exe', pretendPc([4000, Infinity])), 102, 'one that dies after the first look is noticed');
     assert.equal(await recorders.startReverie('reverie.exe', pretendPc([new Error('busy'), Infinity])), 102, 'a start that failed is tried again');
+    const unsure = pretendPc([new Error('timed out')], (now, made) => (made ? [7] : []));
+    assert.equal(await recorders.startReverie('reverie.exe', unsure), 7, 'one that started although the start reported an error');
+    assert.equal(unsure.started, 1);
     const dies = pretendPc([500]);
     await assert.rejects(recorders.startReverie('reverie.exe', dies), /Reverie is not running: reverie\.exe .*exited soon after each start.*Start it by hand/);
     assert.equal(dies.started, 5);
